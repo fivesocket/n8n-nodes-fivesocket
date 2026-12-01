@@ -1,0 +1,18 @@
+{
+	"node": "n8n-nodes-fivesocket.fiveSocket",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Finance & Accounting", "Development"],
+	"resources": {
+		"credentialDocumentation": [
+			{
+				"url": "https://github.com/fivesocket/n8n-nodes-fivesocket#credentials"
+			}
+		],
+		"primaryDocumentation": [
+			{
+				"url": "https://github.com/fivesocket/n8n-nodes-fivesocket"
+			}
+		]
+	}
+}

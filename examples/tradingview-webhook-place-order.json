@@ -1,0 +1,205 @@
+{
+	"name": "TradingView webhook to FiveSocket place order",
+	"nodes": [
+		{
+			"parameters": {
+				"content": "### How it works\nTradingView posts alert JSON to the Webhook node. The workflow checks a shared secret token, then the FiveSocket community node places a market order through POST /v1/accounts/{accountId}/execution/orders. FiveSocket runs MT5 for you. The same Idempotency-Key and body never send the order twice.\n\n### Setup\n1. Install n8n-nodes-fivesocket from Settings > Community Nodes.\n2. Create a FiveSocket API credential with a trading:execute key.\n3. Enable execution on the account with a symbol allowlist and maxVolume caps.\n4. Set alertToken and accountId in Configure Alert Secret.\n5. Activate, copy the Webhook production URL into TradingView, and test on a demo account first.",
+				"height": 560,
+				"width": 420,
+				"color": 1
+			},
+			"id": "sticky-overview",
+			"name": "Overview",
+			"type": "n8n-nodes-base.stickyNote",
+			"typeVersion": 1,
+			"position": [-640, -40]
+		},
+		{
+			"parameters": {
+				"httpMethod": "POST",
+				"path": "tradingview-fivesocket",
+				"responseMode": "responseNode",
+				"options": {}
+			},
+			"id": "node-webhook",
+			"name": "TradingView Webhook",
+			"type": "n8n-nodes-base.webhook",
+			"typeVersion": 2,
+			"position": [0, 160],
+			"webhookId": "fivesocket-tradingview-webhook"
+		},
+		{
+			"parameters": {
+				"assignments": {
+					"assignments": [
+						{
+							"id": "cfg-token",
+							"name": "alertToken",
+							"value": "REPLACE_WITH_LONG_RANDOM_TOKEN",
+							"type": "string"
+						},
+						{
+							"id": "cfg-account",
+							"name": "accountId",
+							"value": "acc_REPLACE_WITH_YOUR_ACCOUNT_ID",
+							"type": "string"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "node-config",
+			"name": "Configure Alert Secret",
+			"type": "n8n-nodes-base.set",
+			"typeVersion": 3.4,
+			"position": [260, 160]
+		},
+		{
+			"parameters": {
+				"conditions": {
+					"options": {
+						"version": 2,
+						"leftValue": "",
+						"caseSensitive": true,
+						"typeValidation": "strict"
+					},
+					"combinator": "and",
+					"conditions": [
+						{
+							"id": "token-match",
+							"operator": {
+								"type": "string",
+								"operation": "equals"
+							},
+							"leftValue": "={{ $('TradingView Webhook').item.json.body.token }}",
+							"rightValue": "={{ $json.alertToken }}"
+						}
+					]
+				},
+				"options": {}
+			},
+			"id": "node-if",
+			"name": "Token Matches",
+			"type": "n8n-nodes-base.if",
+			"typeVersion": 2.2,
+			"position": [500, 160]
+		},
+		{
+			"parameters": {
+				"resource": "order",
+				"operation": "place",
+				"accountId": "={{ $('Configure Alert Secret').item.json.accountId }}",
+				"idempotencyKey": "={{ ('tv-' + String($('TradingView Webhook').item.json.body.id)).slice(0, 31) }}",
+				"clientOrderId": "={{ ('tv-' + String($('TradingView Webhook').item.json.body.id)).slice(0, 31) }}",
+				"symbol": "={{ $('TradingView Webhook').item.json.body.symbol }}",
+				"side": "={{ $('TradingView Webhook').item.json.body.side }}",
+				"type": "market",
+				"volume": "={{ String($('TradingView Webhook').item.json.body.volume) }}",
+				"deviationPoints": 20,
+				"magic": "0",
+				"fillPolicy": "auto",
+				"timeInForce": "gtc"
+			},
+			"id": "node-order",
+			"name": "Place Market Order",
+			"type": "n8n-nodes-fivesocket.fiveSocket",
+			"typeVersion": 1,
+			"position": [780, 80],
+			"credentials": {
+				"fiveSocketApi": {
+					"id": "fivesocket-api",
+					"name": "FiveSocket API"
+				}
+			}
+		},
+		{
+			"parameters": {
+				"respondWith": "json",
+				"responseBody": "={{ $json }}",
+				"options": {
+					"responseCode": 200
+				}
+			},
+			"id": "node-respond-ok",
+			"name": "Respond With Order Result",
+			"type": "n8n-nodes-base.respondToWebhook",
+			"typeVersion": 1.1,
+			"position": [1060, 80]
+		},
+		{
+			"parameters": {
+				"respondWith": "json",
+				"responseBody": "={{ { error: 'forbidden', message: 'alert token did not match' } }}",
+				"options": {
+					"responseCode": 403
+				}
+			},
+			"id": "node-respond-forbid",
+			"name": "Respond Forbidden",
+			"type": "n8n-nodes-base.respondToWebhook",
+			"typeVersion": 1.1,
+			"position": [780, 300]
+		}
+	],
+	"connections": {
+		"TradingView Webhook": {
+			"main": [
+				[
+					{
+						"node": "Configure Alert Secret",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Configure Alert Secret": {
+			"main": [
+				[
+					{
+						"node": "Token Matches",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Token Matches": {
+			"main": [
+				[
+					{
+						"node": "Place Market Order",
+						"type": "main",
+						"index": 0
+					}
+				],
+				[
+					{
+						"node": "Respond Forbidden",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		},
+		"Place Market Order": {
+			"main": [
+				[
+					{
+						"node": "Respond With Order Result",
+						"type": "main",
+						"index": 0
+					}
+				]
+			]
+		}
+	},
+	"settings": {
+		"executionOrder": "v1"
+	},
+	"pinData": {},
+	"meta": {
+		"templateCredsSetupCompleted": false,
+		"instanceId": "fivesocket-n8n-nodes-example"
+	}
+}
