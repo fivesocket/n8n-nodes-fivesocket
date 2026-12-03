@@ -1,6 +1,6 @@
 {
 	"name": "n8n-nodes-fivesocket",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "n8n community node for the FiveSocket hosted MetaTrader 5 REST API",
 	"license": "MIT",
 	"homepage": "https://github.com/fivesocket/n8n-nodes-fivesocket",
@@ -18,7 +18,7 @@
 	},
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/fivesocket/n8n-nodes-fivesocket.git"
+		"url": "git+https://github.com/fivesocket/n8n-nodes-fivesocket.git"
 	},
 	"scripts": {
 		"build": "n8n-node build",
