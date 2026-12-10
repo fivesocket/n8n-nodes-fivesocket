@@ -1,6 +1,6 @@
 # n8n-nodes-fivesocket
 
-n8n community node for the FiveSocket hosted MetaTrader 5 REST API (`https://api.fivesocket.com`).
+n8n community node for the [FiveSocket MetaTrader 5 REST API](https://fivesocket.com/mt5-rest-api) (`https://api.fivesocket.com`). See the [n8n to MT5 setup guide](https://fivesocket.com/n8n-to-mt5) for workflow examples and TradingView webhook routing.
 
 FiveSocket runs the MT5 terminal on its side. You link a login once, then read live account data or place orders from n8n without a Windows PC, a VPS, or an open terminal.
 
