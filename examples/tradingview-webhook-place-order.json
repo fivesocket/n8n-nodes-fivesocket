@@ -95,10 +95,12 @@
 				"side": "={{ $('TradingView Webhook').item.json.body.side }}",
 				"type": "market",
 				"volume": "={{ String($('TradingView Webhook').item.json.body.volume) }}",
-				"deviationPoints": 20,
-				"magic": "0",
-				"fillPolicy": "auto",
-				"timeInForce": "gtc"
+				"timeInForce": "gtc",
+				"additionalFields": {
+					"deviationPoints": 20,
+					"fillPolicy": "auto",
+					"magic": "0"
+				}
 			},
 			"id": "node-order",
 			"name": "Place Market Order",

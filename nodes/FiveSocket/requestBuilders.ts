@@ -197,6 +197,71 @@ export function buildClosePositionRequest(
 	};
 }
 
+export type HistoryPageResponse = {
+	data?: unknown[];
+	nextCursor?: string | null;
+};
+
+export async function collectHistoryPages(
+	buildPageRequest: (query: {
+		from?: string;
+		to?: string;
+		limit?: number;
+		cursor?: string;
+		requireSynced?: boolean;
+	}) => BuiltRequest,
+	fetchPage: (request: BuiltRequest) => Promise<HistoryPageResponse>,
+	options: {
+		from?: string;
+		to?: string;
+		returnAll: boolean;
+		limit?: number;
+		requireSynced?: boolean;
+		pageSize?: number;
+	},
+): Promise<unknown[]> {
+	const pageSize = options.pageSize ?? 1000;
+	const targetLimit = options.returnAll ? undefined : Math.max(1, options.limit ?? 50);
+	const initialLimit = targetLimit === undefined ? pageSize : Math.min(targetLimit, pageSize);
+	const rows: unknown[] = [];
+	const seenCursors = new Set<string>();
+
+	let page = await fetchPage(
+		buildPageRequest({
+			from: options.from,
+			to: options.to,
+			limit: initialLimit,
+			requireSynced: options.requireSynced,
+		}),
+	);
+
+	while (true) {
+		if (Array.isArray(page.data)) {
+			rows.push(...page.data);
+		}
+		if (targetLimit !== undefined && rows.length >= targetLimit) {
+			return rows.slice(0, targetLimit);
+		}
+		const nextCursor = typeof page.nextCursor === 'string' && page.nextCursor.length > 0
+			? page.nextCursor
+			: undefined;
+		if (!nextCursor || seenCursors.has(nextCursor)) {
+			return rows;
+		}
+		seenCursors.add(nextCursor);
+		const nextLimit = targetLimit === undefined
+			? pageSize
+			: Math.min(targetLimit - rows.length, pageSize);
+		page = await fetchPage(
+			buildPageRequest({
+				cursor: nextCursor,
+				limit: nextLimit,
+				requireSynced: options.requireSynced,
+			}),
+		);
+	}
+}
+
 export function normalizeBaseUrl(baseUrl: string): string {
 	return baseUrl.replace(/\/+$/, '');
 }

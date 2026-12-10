@@ -14,8 +14,10 @@ import {
 	buildListTradesRequest,
 	buildModifyOrderRequest,
 	buildPlaceOrderRequest,
+	collectHistoryPages,
 	normalizeBaseUrl,
 } from '../dist/nodes/FiveSocket/requestBuilders.js';
+import { fiveSocketProperties } from '../dist/nodes/FiveSocket/descriptions.js';
 
 test('normalizeBaseUrl strips trailing slashes', () => {
 	assert.equal(normalizeBaseUrl('https://api.fivesocket.com/'), 'https://api.fivesocket.com');
@@ -137,4 +139,176 @@ test('close position path and body', () => {
 	assert.equal(request.path, '/v1/accounts/acc_1/execution/positions/55/close');
 	assert.equal(request.headers['Idempotency-Key'], 'idem-4');
 	assert.equal(request.body.volume, '0.05');
+});
+
+test('collectHistoryPages fetches all pages and omits from/to on cursor pages', async () => {
+	const requests = [];
+	const pages = [
+		{ data: [{ id: '1' }, { id: '2' }], nextCursor: 'cur_2' },
+		{ data: [{ id: '3' }], nextCursor: null },
+	];
+	const rows = await collectHistoryPages(
+		(query) => buildListTradesRequest('acc_1', query),
+		async (req) => {
+			requests.push(req);
+			return pages.shift();
+		},
+		{
+			from: '2026-01-01T00:00:00.000Z',
+			to: '2026-01-31T00:00:00.000Z',
+			returnAll: true,
+			requireSynced: true,
+			pageSize: 2,
+		},
+	);
+	assert.deepEqual(rows, [{ id: '1' }, { id: '2' }, { id: '3' }]);
+	assert.equal(requests.length, 2);
+	assert.deepEqual(requests[0].qs, {
+		from: '2026-01-01T00:00:00.000Z',
+		to: '2026-01-31T00:00:00.000Z',
+		limit: 2,
+		requireSynced: true,
+	});
+	assert.deepEqual(requests[1].qs, {
+		cursor: 'cur_2',
+		limit: 2,
+		requireSynced: true,
+	});
+});
+
+test('collectHistoryPages respects limit across pages and stops on repeated cursor', async () => {
+	const limitedRequests = [];
+	const limitedPages = [
+		{ data: [{ id: '1' }, { id: '2' }], nextCursor: 'cur_2' },
+		{ data: [{ id: '3' }, { id: '4' }], nextCursor: 'cur_3' },
+	];
+	const limited = await collectHistoryPages(
+		(query) => buildListDealsRequest('acc_1', query),
+		async (req) => {
+			limitedRequests.push(req);
+			return limitedPages.shift();
+		},
+		{
+			to: '2026-01-31T00:00:00.000Z',
+			returnAll: false,
+			limit: 3,
+			pageSize: 2,
+		},
+	);
+	assert.deepEqual(limited, [{ id: '1' }, { id: '2' }, { id: '3' }]);
+	assert.equal(limitedRequests.length, 2);
+	assert.equal(limitedRequests[0].qs.limit, 2);
+	assert.equal(limitedRequests[1].qs.limit, 1);
+
+	let calls = 0;
+	const guarded = await collectHistoryPages(
+		(query) => buildListDealsRequest('acc_1', query),
+		async () => {
+			calls += 1;
+			return { data: [{ id: String(calls) }], nextCursor: 'same_cursor' };
+		},
+		{
+			to: '2026-01-31T00:00:00.000Z',
+			returnAll: true,
+			pageSize: 1,
+		},
+	);
+	assert.equal(calls, 2);
+	assert.deepEqual(guarded, [{ id: '1' }, { id: '2' }]);
+});
+
+test('node properties satisfy n8n pagination, collection, and conditional-required guidelines', () => {
+	assert.equal(
+		fiveSocketProperties.some((p) => p.name === 'cursor'),
+		false,
+	);
+
+	const returnAll = fiveSocketProperties.find(
+		(p) => p.name === 'returnAll' && p.displayOptions?.show?.resource?.includes('history'),
+	);
+	assert.ok(returnAll);
+	assert.equal(returnAll.type, 'boolean');
+
+	const historyLimit = fiveSocketProperties.find(
+		(p) => p.name === 'limit' && p.displayOptions?.show?.resource?.includes('history'),
+	);
+	assert.ok(historyLimit);
+	assert.deepEqual(historyLimit.displayOptions?.show?.returnAll, [false]);
+
+	const historyOptions = fiveSocketProperties.find(
+		(p) => p.name === 'options' && p.displayOptions?.show?.resource?.includes('history'),
+	);
+	assert.equal(historyOptions?.type, 'collection');
+	assert.deepEqual(
+		historyOptions.options.map((o) => o.name),
+		['from', 'requireSynced'],
+	);
+
+	for (const optionalTopLevel of [
+		'stopLoss',
+		'takeProfit',
+		'deviationPoints',
+		'magic',
+		'fillPolicy',
+		'closeVolume',
+		'requireSynced',
+	]) {
+		assert.equal(
+			fiveSocketProperties.some((p) => p.name === optionalTopLevel),
+			false,
+			`${optionalTopLevel} must be inside a collection`,
+		);
+	}
+
+	const placeAdditional = fiveSocketProperties.find(
+		(p) => p.name === 'additionalFields' && p.displayOptions?.show?.operation?.includes('place'),
+	);
+	assert.deepEqual(
+		placeAdditional.options.map((o) => o.name),
+		['deviationPoints', 'fillPolicy', 'magic', 'stopLoss', 'takeProfit'],
+	);
+
+	const modifyAdditional = fiveSocketProperties.find(
+		(p) => p.name === 'additionalFields' && p.displayOptions?.show?.operation?.includes('modify'),
+	);
+	assert.deepEqual(
+		modifyAdditional.options.map((o) => o.name),
+		['price', 'stopLimitPrice', 'stopLoss', 'takeProfit'],
+	);
+
+	const closeAdditional = fiveSocketProperties.find(
+		(p) =>
+			p.name === 'additionalFields' && p.displayOptions?.show?.operation?.includes('closePosition'),
+	);
+	assert.deepEqual(
+		closeAdditional.options.map((o) => o.name),
+		['closeVolume', 'deviationPoints', 'fillPolicy'],
+	);
+
+	const placePrice = fiveSocketProperties.find((p) => p.name === 'price');
+	assert.equal(placePrice?.required, true);
+	assert.deepEqual(placePrice?.displayOptions?.show, {
+		resource: ['order'],
+		operation: ['place'],
+		type: ['limit', 'stop', 'stop_limit'],
+	});
+
+	const placeStopLimitPrice = fiveSocketProperties.find((p) => p.name === 'stopLimitPrice');
+	assert.equal(placeStopLimitPrice?.required, true);
+	assert.deepEqual(placeStopLimitPrice?.displayOptions?.show, {
+		resource: ['order'],
+		operation: ['place'],
+		type: ['stop_limit'],
+	});
+
+	const expiresAt = fiveSocketProperties.find((p) => p.name === 'expiresAt');
+	assert.equal(expiresAt?.required, true);
+	assert.deepEqual(expiresAt?.displayOptions?.show, {
+		resource: ['order'],
+		operation: ['place', 'modify'],
+		timeInForce: ['specified', 'specified_day'],
+	});
+
+	const timeInForceFields = fiveSocketProperties.filter((p) => p.name === 'timeInForce');
+	assert.equal(timeInForceFields.length, 2);
 });

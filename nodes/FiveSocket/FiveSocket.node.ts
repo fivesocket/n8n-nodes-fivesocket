@@ -23,7 +23,9 @@ import {
 	buildListTradesRequest,
 	buildModifyOrderRequest,
 	buildPlaceOrderRequest,
+	collectHistoryPages,
 	type BuiltRequest,
+	type HistoryPageResponse,
 } from './requestBuilders';
 
 function optionalString(value: unknown): string | undefined {
@@ -150,20 +152,53 @@ export class FiveSocket implements INodeType {
 					this.getNodeParameter('symbols', i) as string,
 				);
 			} else if (resource === 'history' && (operation === 'listTrades' || operation === 'listDeals')) {
-				const query = {
-					from: optionalString(this.getNodeParameter('from', i)),
-					to: optionalString(this.getNodeParameter('to', i)),
-					limit: this.getNodeParameter('limit', i) as number,
-					cursor: optionalString(this.getNodeParameter('cursor', i)),
-					requireSynced: this.getNodeParameter('requireSynced', i) as boolean,
-				};
-				request =
+				const accountId = this.getNodeParameter('accountId', i) as string;
+				const returnAll = this.getNodeParameter('returnAll', i) as boolean;
+				const limit = returnAll ? undefined : (this.getNodeParameter('limit', i) as number);
+				const options = this.getNodeParameter('options', i, {}) as IDataObject;
+				const buildPageRequest =
 					operation === 'listTrades'
-						? buildListTradesRequest(this.getNodeParameter('accountId', i) as string, query)
-						: buildListDealsRequest(this.getNodeParameter('accountId', i) as string, query);
+						? (query: {
+								from?: string;
+								to?: string;
+								limit?: number;
+								cursor?: string;
+								requireSynced?: boolean;
+							}) => buildListTradesRequest(accountId, query)
+						: (query: {
+								from?: string;
+								to?: string;
+								limit?: number;
+								cursor?: string;
+								requireSynced?: boolean;
+							}) => buildListDealsRequest(accountId, query);
+				const rows = await collectHistoryPages(
+					buildPageRequest,
+					async (pageRequest) =>
+						(await fiveSocketApiRequest.call(this, pageRequest)) as HistoryPageResponse,
+					{
+						from: optionalString(options.from),
+						to: optionalString(this.getNodeParameter('to', i)),
+						returnAll,
+						limit,
+						requireSynced: Boolean(options.requireSynced),
+					},
+				);
+				const executionData = this.helpers.constructExecutionMetaData(
+					this.helpers.returnJsonArray(rows as IDataObject[]),
+					{ itemData: { item: i } },
+				);
+				returnData.push(...executionData);
+				continue;
 			} else if (resource === 'propStatus' && operation === 'get') {
 				request = buildGetPropStatusRequest(this.getNodeParameter('accountId', i) as string);
 			} else if (resource === 'order' && operation === 'place') {
+				const orderType = this.getNodeParameter('type', i) as string;
+				const timeInForce = this.getNodeParameter('timeInForce', i) as string;
+				const additionalFields = this.getNodeParameter('additionalFields', i, {}) as IDataObject;
+				const needsPrice =
+					orderType === 'limit' || orderType === 'stop' || orderType === 'stop_limit';
+				const needsExpiresAt = timeInForce === 'specified' || timeInForce === 'specified_day';
 				request = buildPlaceOrderRequest(
 					this.getNodeParameter('accountId', i) as string,
 					this.getNodeParameter('idempotencyKey', i) as string,
@@ -171,33 +206,44 @@ export class FiveSocket implements INodeType {
 						clientOrderId: this.getNodeParameter('clientOrderId', i) as string,
 						symbol: this.getNodeParameter('symbol', i) as string,
 						side: this.getNodeParameter('side', i) as string,
-						type: this.getNodeParameter('type', i) as string,
+						type: orderType,
 						volume: this.getNodeParameter('volume', i) as string,
-						price: optionalString(this.getNodeParameter('price', i)),
-						stopLimitPrice: optionalString(this.getNodeParameter('stopLimitPrice', i)),
-						stopLoss: optionalString(this.getNodeParameter('stopLoss', i)),
-						takeProfit: optionalString(this.getNodeParameter('takeProfit', i)),
-						deviationPoints: this.getNodeParameter('deviationPoints', i) as number,
-						magic: this.getNodeParameter('magic', i) as string,
-						fillPolicy: this.getNodeParameter('fillPolicy', i) as string,
-						timeInForce: this.getNodeParameter('timeInForce', i) as string,
-						expiresAt: optionalString(this.getNodeParameter('expiresAt', i)),
+						price: needsPrice ? optionalString(this.getNodeParameter('price', i, '')) : undefined,
+						stopLimitPrice:
+							orderType === 'stop_limit'
+								? optionalString(this.getNodeParameter('stopLimitPrice', i, ''))
+								: undefined,
+						stopLoss: optionalString(additionalFields.stopLoss),
+						takeProfit: optionalString(additionalFields.takeProfit),
+						deviationPoints:
+							typeof additionalFields.deviationPoints === 'number'
+								? additionalFields.deviationPoints
+								: 20,
+						magic: optionalString(additionalFields.magic) ?? '0',
+						fillPolicy: optionalString(additionalFields.fillPolicy) ?? 'auto',
+						timeInForce,
+						expiresAt: needsExpiresAt
+							? optionalString(this.getNodeParameter('expiresAt', i, ''))
+							: undefined,
 					}),
 				);
 			} else if (resource === 'order' && operation === 'modify') {
-				const expiresAt = optionalString(this.getNodeParameter('expiresAt', i));
+				const timeInForce = optionalString(this.getNodeParameter('timeInForce', i, ''));
+				const needsExpiresAt = timeInForce === 'specified' || timeInForce === 'specified_day';
+				const expiresAt = needsExpiresAt
+					? optionalString(this.getNodeParameter('expiresAt', i, ''))
+					: undefined;
+				const additionalFields = this.getNodeParameter('additionalFields', i, {}) as IDataObject;
 				request = buildModifyOrderRequest(
 					this.getNodeParameter('accountId', i) as string,
 					this.getNodeParameter('orderId', i) as string,
 					this.getNodeParameter('idempotencyKey', i) as string,
 					buildModifyBody({
-						price: optionalString(this.getNodeParameter('price', i)),
-						stopLimitPrice: optionalString(this.getNodeParameter('stopLimitPrice', i)),
-						stopLoss: optionalString(this.getNodeParameter('stopLoss', i)),
-						takeProfit: optionalString(this.getNodeParameter('takeProfit', i)),
-						timeInForce: expiresAt
-							? (this.getNodeParameter('timeInForce', i) as string)
-							: undefined,
+						price: optionalString(additionalFields.price),
+						stopLimitPrice: optionalString(additionalFields.stopLimitPrice),
+						stopLoss: optionalString(additionalFields.stopLoss),
+						takeProfit: optionalString(additionalFields.takeProfit),
+						timeInForce,
 						expiresAt,
 					}),
 				);
@@ -208,13 +254,17 @@ export class FiveSocket implements INodeType {
 					this.getNodeParameter('idempotencyKey', i) as string,
 				);
 			} else if (resource === 'order' && operation === 'closePosition') {
-				const fillPolicy = this.getNodeParameter('fillPolicy', i) as string;
+				const additionalFields = this.getNodeParameter('additionalFields', i, {}) as IDataObject;
+				const fillPolicy = optionalString(additionalFields.fillPolicy) ?? 'auto';
 				const closeBody: Record<string, unknown> = {
 					clientOrderId: this.getNodeParameter('clientOrderId', i) as string,
-					deviationPoints: this.getNodeParameter('deviationPoints', i) as number,
+					deviationPoints:
+						typeof additionalFields.deviationPoints === 'number'
+							? additionalFields.deviationPoints
+							: 20,
 					fillPolicy: fillPolicy === 'boc' ? 'auto' : fillPolicy,
 				};
-				const closeVolume = optionalString(this.getNodeParameter('closeVolume', i));
+				const closeVolume = optionalString(additionalFields.closeVolume);
 				if (closeVolume) closeBody.volume = closeVolume;
 				request = buildClosePositionRequest(
 					this.getNodeParameter('accountId', i) as string,

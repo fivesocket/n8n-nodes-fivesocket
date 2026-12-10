@@ -30,9 +30,13 @@ function extractApiError(error: unknown): { code?: string; message?: string; req
 		body = rawBody as IDataObject;
 	}
 
-	const code = typeof body?.code === 'string' ? body.code : undefined;
-	const message = typeof body?.message === 'string' ? body.message : asObject.message;
-	const requestId = typeof body?.requestId === 'string' ? body.requestId : undefined;
+	const errorEnvelope =
+		body?.error && typeof body.error === 'object' ? (body.error as IDataObject) : body;
+	const code = typeof errorEnvelope?.code === 'string' ? errorEnvelope.code : undefined;
+	const message =
+		typeof errorEnvelope?.message === 'string' ? errorEnvelope.message : asObject.message;
+	const requestId =
+		typeof errorEnvelope?.requestId === 'string' ? errorEnvelope.requestId : undefined;
 	return { code, message, requestId };
 }
 
