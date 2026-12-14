@@ -1,4 +1,5 @@
 import {
+	NodeApiError,
 	NodeConnectionTypes,
 	NodeOperationError,
 	type IDataObject,
@@ -119,173 +120,193 @@ export class FiveSocket implements INodeType {
 		const returnData: INodeExecutionData[] = [];
 
 		for (let i = 0; i < items.length; i++) {
-			const resource = this.getNodeParameter('resource', i) as string;
-			const operation = this.getNodeParameter('operation', i) as string;
-			let request: BuiltRequest;
+			try {
+				const resource = this.getNodeParameter('resource', i) as string;
+				const operation = this.getNodeParameter('operation', i) as string;
+				let request: BuiltRequest;
 
-			if (resource === 'account' && operation === 'list') {
-				request = buildListAccountsRequest();
-			} else if (resource === 'account' && operation === 'getBalance') {
-				request = buildGetBalanceRequest(this.getNodeParameter('accountId', i) as string);
-			} else if (resource === 'account' && operation === 'getSnapshot') {
-				request = buildGetSnapshotRequest(this.getNodeParameter('accountId', i) as string);
-			} else if (resource === 'position' && operation === 'listOpen') {
-				request = buildListPositionsRequest(this.getNodeParameter('accountId', i) as string);
-			} else if (resource === 'marketData' && operation === 'getCandles') {
-				const candleMode = this.getNodeParameter('candleMode', i) as string;
-				request = buildGetCandlesRequest(this.getNodeParameter('accountId', i) as string, {
-					symbol: this.getNodeParameter('symbol', i) as string,
-					timeframe: this.getNodeParameter('timeframe', i) as string,
-					count: candleMode === 'count' ? (this.getNodeParameter('count', i) as number) : undefined,
-					from:
-						candleMode === 'range'
-							? optionalString(this.getNodeParameter('from', i))
-							: undefined,
-					to:
-						candleMode === 'range' ? optionalString(this.getNodeParameter('to', i)) : undefined,
-					limit:
-						candleMode === 'range' ? (this.getNodeParameter('limit', i) as number) : undefined,
-				});
-			} else if (resource === 'marketData' && operation === 'getSymbols') {
-				request = buildGetSymbolsRequest(
-					this.getNodeParameter('accountId', i) as string,
-					this.getNodeParameter('symbols', i) as string,
-				);
-			} else if (resource === 'history' && (operation === 'listTrades' || operation === 'listDeals')) {
-				const accountId = this.getNodeParameter('accountId', i) as string;
-				const returnAll = this.getNodeParameter('returnAll', i) as boolean;
-				const limit = returnAll ? undefined : (this.getNodeParameter('limit', i) as number);
-				const options = this.getNodeParameter('options', i, {}) as IDataObject;
-				const buildPageRequest =
-					operation === 'listTrades'
-						? (query: {
-								from?: string;
-								to?: string;
-								limit?: number;
-								cursor?: string;
-								requireSynced?: boolean;
-							}) => buildListTradesRequest(accountId, query)
-						: (query: {
-								from?: string;
-								to?: string;
-								limit?: number;
-								cursor?: string;
-								requireSynced?: boolean;
-							}) => buildListDealsRequest(accountId, query);
-				const rows = await collectHistoryPages(
-					buildPageRequest,
-					async (pageRequest) =>
-						(await fiveSocketApiRequest.call(this, pageRequest)) as HistoryPageResponse,
-					{
-						from: optionalString(options.from),
-						to: optionalString(this.getNodeParameter('to', i)),
-						returnAll,
-						limit,
-						requireSynced: Boolean(options.requireSynced),
-					},
-				);
-				const executionData = this.helpers.constructExecutionMetaData(
-					this.helpers.returnJsonArray(rows as IDataObject[]),
-					{ itemData: { item: i } },
-				);
-				returnData.push(...executionData);
-				continue;
-			} else if (resource === 'propStatus' && operation === 'get') {
-				request = buildGetPropStatusRequest(this.getNodeParameter('accountId', i) as string);
-			} else if (resource === 'order' && operation === 'place') {
-				const orderType = this.getNodeParameter('type', i) as string;
-				const timeInForce = this.getNodeParameter('timeInForce', i) as string;
-				const additionalFields = this.getNodeParameter('additionalFields', i, {}) as IDataObject;
-				const needsPrice =
-					orderType === 'limit' || orderType === 'stop' || orderType === 'stop_limit';
-				const needsExpiresAt = timeInForce === 'specified' || timeInForce === 'specified_day';
-				request = buildPlaceOrderRequest(
-					this.getNodeParameter('accountId', i) as string,
-					this.getNodeParameter('idempotencyKey', i) as string,
-					buildOrderBody({
-						clientOrderId: this.getNodeParameter('clientOrderId', i) as string,
+				if (resource === 'account' && operation === 'list') {
+					request = buildListAccountsRequest();
+				} else if (resource === 'account' && operation === 'getBalance') {
+					request = buildGetBalanceRequest(this.getNodeParameter('accountId', i) as string);
+				} else if (resource === 'account' && operation === 'getSnapshot') {
+					request = buildGetSnapshotRequest(this.getNodeParameter('accountId', i) as string);
+				} else if (resource === 'position' && operation === 'listOpen') {
+					request = buildListPositionsRequest(this.getNodeParameter('accountId', i) as string);
+				} else if (resource === 'marketData' && operation === 'getCandles') {
+					const candleMode = this.getNodeParameter('candleMode', i) as string;
+					request = buildGetCandlesRequest(this.getNodeParameter('accountId', i) as string, {
 						symbol: this.getNodeParameter('symbol', i) as string,
-						side: this.getNodeParameter('side', i) as string,
-						type: orderType,
-						volume: this.getNodeParameter('volume', i) as string,
-						price: needsPrice ? optionalString(this.getNodeParameter('price', i, '')) : undefined,
-						stopLimitPrice:
-							orderType === 'stop_limit'
-								? optionalString(this.getNodeParameter('stopLimitPrice', i, ''))
+						timeframe: this.getNodeParameter('timeframe', i) as string,
+						count:
+							candleMode === 'count' ? (this.getNodeParameter('count', i) as number) : undefined,
+						from:
+							candleMode === 'range'
+								? optionalString(this.getNodeParameter('from', i))
 								: undefined,
-						stopLoss: optionalString(additionalFields.stopLoss),
-						takeProfit: optionalString(additionalFields.takeProfit),
+						to:
+							candleMode === 'range' ? optionalString(this.getNodeParameter('to', i)) : undefined,
+						limit:
+							candleMode === 'range' ? (this.getNodeParameter('limit', i) as number) : undefined,
+					});
+				} else if (resource === 'marketData' && operation === 'getSymbols') {
+					request = buildGetSymbolsRequest(
+						this.getNodeParameter('accountId', i) as string,
+						this.getNodeParameter('symbols', i) as string,
+					);
+				} else if (resource === 'history' && (operation === 'listTrades' || operation === 'listDeals')) {
+					const accountId = this.getNodeParameter('accountId', i) as string;
+					const returnAll = this.getNodeParameter('returnAll', i) as boolean;
+					const limit = returnAll ? undefined : (this.getNodeParameter('limit', i) as number);
+					const options = this.getNodeParameter('options', i, {}) as IDataObject;
+					const buildPageRequest =
+						operation === 'listTrades'
+							? (query: {
+									from?: string;
+									to?: string;
+									limit?: number;
+									cursor?: string;
+									requireSynced?: boolean;
+								}) => buildListTradesRequest(accountId, query)
+							: (query: {
+									from?: string;
+									to?: string;
+									limit?: number;
+									cursor?: string;
+									requireSynced?: boolean;
+								}) => buildListDealsRequest(accountId, query);
+					const rows = await collectHistoryPages(
+						buildPageRequest,
+						async (pageRequest) =>
+							(await fiveSocketApiRequest.call(this, pageRequest)) as HistoryPageResponse,
+						{
+							from: optionalString(options.from),
+							to: optionalString(this.getNodeParameter('to', i)),
+							returnAll,
+							limit,
+							requireSynced: Boolean(options.requireSynced),
+						},
+					);
+					const executionData = this.helpers.constructExecutionMetaData(
+						this.helpers.returnJsonArray(rows as IDataObject[]),
+						{ itemData: { item: i } },
+					);
+					returnData.push(...executionData);
+					continue;
+				} else if (resource === 'propStatus' && operation === 'get') {
+					request = buildGetPropStatusRequest(this.getNodeParameter('accountId', i) as string);
+				} else if (resource === 'order' && operation === 'place') {
+					const orderType = this.getNodeParameter('type', i) as string;
+					const timeInForce = this.getNodeParameter('timeInForce', i) as string;
+					const additionalFields = this.getNodeParameter('additionalFields', i, {}) as IDataObject;
+					const needsPrice =
+						orderType === 'limit' || orderType === 'stop' || orderType === 'stop_limit';
+					const needsExpiresAt = timeInForce === 'specified' || timeInForce === 'specified_day';
+					request = buildPlaceOrderRequest(
+						this.getNodeParameter('accountId', i) as string,
+						this.getNodeParameter('idempotencyKey', i) as string,
+						buildOrderBody({
+							clientOrderId: this.getNodeParameter('clientOrderId', i) as string,
+							symbol: this.getNodeParameter('symbol', i) as string,
+							side: this.getNodeParameter('side', i) as string,
+							type: orderType,
+							volume: this.getNodeParameter('volume', i) as string,
+							price: needsPrice ? optionalString(this.getNodeParameter('price', i, '')) : undefined,
+							stopLimitPrice:
+								orderType === 'stop_limit'
+									? optionalString(this.getNodeParameter('stopLimitPrice', i, ''))
+									: undefined,
+							stopLoss: optionalString(additionalFields.stopLoss),
+							takeProfit: optionalString(additionalFields.takeProfit),
+							deviationPoints:
+								typeof additionalFields.deviationPoints === 'number'
+									? additionalFields.deviationPoints
+									: 20,
+							magic: optionalString(additionalFields.magic) ?? '0',
+							fillPolicy: optionalString(additionalFields.fillPolicy) ?? 'auto',
+							timeInForce,
+							expiresAt: needsExpiresAt
+								? optionalString(this.getNodeParameter('expiresAt', i, ''))
+								: undefined,
+						}),
+					);
+				} else if (resource === 'order' && operation === 'modify') {
+					const timeInForce = optionalString(this.getNodeParameter('timeInForce', i, ''));
+					const needsExpiresAt = timeInForce === 'specified' || timeInForce === 'specified_day';
+					const expiresAt = needsExpiresAt
+						? optionalString(this.getNodeParameter('expiresAt', i, ''))
+						: undefined;
+					const additionalFields = this.getNodeParameter('additionalFields', i, {}) as IDataObject;
+					request = buildModifyOrderRequest(
+						this.getNodeParameter('accountId', i) as string,
+						this.getNodeParameter('orderId', i) as string,
+						this.getNodeParameter('idempotencyKey', i) as string,
+						buildModifyBody({
+							price: optionalString(additionalFields.price),
+							stopLimitPrice: optionalString(additionalFields.stopLimitPrice),
+							stopLoss: optionalString(additionalFields.stopLoss),
+							takeProfit: optionalString(additionalFields.takeProfit),
+							timeInForce,
+							expiresAt,
+						}),
+					);
+				} else if (resource === 'order' && operation === 'cancel') {
+					request = buildCancelOrderRequest(
+						this.getNodeParameter('accountId', i) as string,
+						this.getNodeParameter('orderId', i) as string,
+						this.getNodeParameter('idempotencyKey', i) as string,
+					);
+				} else if (resource === 'order' && operation === 'closePosition') {
+					const additionalFields = this.getNodeParameter('additionalFields', i, {}) as IDataObject;
+					const fillPolicy = optionalString(additionalFields.fillPolicy) ?? 'auto';
+					const closeBody: Record<string, unknown> = {
+						clientOrderId: this.getNodeParameter('clientOrderId', i) as string,
 						deviationPoints:
 							typeof additionalFields.deviationPoints === 'number'
 								? additionalFields.deviationPoints
 								: 20,
-						magic: optionalString(additionalFields.magic) ?? '0',
-						fillPolicy: optionalString(additionalFields.fillPolicy) ?? 'auto',
-						timeInForce,
-						expiresAt: needsExpiresAt
-							? optionalString(this.getNodeParameter('expiresAt', i, ''))
-							: undefined,
-					}),
-				);
-			} else if (resource === 'order' && operation === 'modify') {
-				const timeInForce = optionalString(this.getNodeParameter('timeInForce', i, ''));
-				const needsExpiresAt = timeInForce === 'specified' || timeInForce === 'specified_day';
-				const expiresAt = needsExpiresAt
-					? optionalString(this.getNodeParameter('expiresAt', i, ''))
-					: undefined;
-				const additionalFields = this.getNodeParameter('additionalFields', i, {}) as IDataObject;
-				request = buildModifyOrderRequest(
-					this.getNodeParameter('accountId', i) as string,
-					this.getNodeParameter('orderId', i) as string,
-					this.getNodeParameter('idempotencyKey', i) as string,
-					buildModifyBody({
-						price: optionalString(additionalFields.price),
-						stopLimitPrice: optionalString(additionalFields.stopLimitPrice),
-						stopLoss: optionalString(additionalFields.stopLoss),
-						takeProfit: optionalString(additionalFields.takeProfit),
-						timeInForce,
-						expiresAt,
-					}),
-				);
-			} else if (resource === 'order' && operation === 'cancel') {
-				request = buildCancelOrderRequest(
-					this.getNodeParameter('accountId', i) as string,
-					this.getNodeParameter('orderId', i) as string,
-					this.getNodeParameter('idempotencyKey', i) as string,
-				);
-			} else if (resource === 'order' && operation === 'closePosition') {
-				const additionalFields = this.getNodeParameter('additionalFields', i, {}) as IDataObject;
-				const fillPolicy = optionalString(additionalFields.fillPolicy) ?? 'auto';
-				const closeBody: Record<string, unknown> = {
-					clientOrderId: this.getNodeParameter('clientOrderId', i) as string,
-					deviationPoints:
-						typeof additionalFields.deviationPoints === 'number'
-							? additionalFields.deviationPoints
-							: 20,
-					fillPolicy: fillPolicy === 'boc' ? 'auto' : fillPolicy,
-				};
-				const closeVolume = optionalString(additionalFields.closeVolume);
-				if (closeVolume) closeBody.volume = closeVolume;
-				request = buildClosePositionRequest(
-					this.getNodeParameter('accountId', i) as string,
-					this.getNodeParameter('positionId', i) as string,
-					this.getNodeParameter('idempotencyKey', i) as string,
-					closeBody,
-				);
-			} else {
-				throw new NodeOperationError(
-					this.getNode(),
-					`Unsupported resource/operation: ${resource}/${operation}`,
-					{ itemIndex: i },
-				);
-			}
+						fillPolicy: fillPolicy === 'boc' ? 'auto' : fillPolicy,
+					};
+					const closeVolume = optionalString(additionalFields.closeVolume);
+					if (closeVolume) closeBody.volume = closeVolume;
+					request = buildClosePositionRequest(
+						this.getNodeParameter('accountId', i) as string,
+						this.getNodeParameter('positionId', i) as string,
+						this.getNodeParameter('idempotencyKey', i) as string,
+						closeBody,
+					);
+				} else {
+					throw new NodeOperationError(
+						this.getNode(),
+						`Unsupported resource/operation: ${resource}/${operation}`,
+						{ itemIndex: i },
+					);
+				}
 
-			const response = await fiveSocketApiRequest.call(this, request);
-			const executionData = this.helpers.constructExecutionMetaData(
-				this.helpers.returnJsonArray(response as IDataObject),
-				{ itemData: { item: i } },
-			);
-			returnData.push(...executionData);
+				const response = await fiveSocketApiRequest.call(this, request);
+				const executionData = this.helpers.constructExecutionMetaData(
+					this.helpers.returnJsonArray(response as IDataObject),
+					{ itemData: { item: i } },
+				);
+				returnData.push(...executionData);
+			} catch (error) {
+				if (this.continueOnFail()) {
+					const message = error instanceof Error ? error.message : String(error);
+					returnData.push({
+						json: { error: message },
+						pairedItem: { item: i },
+					});
+					continue;
+				}
+				const description =
+					error instanceof NodeApiError || error instanceof NodeOperationError
+						? (error.description ?? undefined)
+						: undefined;
+				throw new NodeOperationError(this.getNode(), error as Error, {
+					itemIndex: i,
+					description,
+				});
+			}
 		}
 
 		return [returnData];

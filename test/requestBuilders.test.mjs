@@ -18,6 +18,7 @@ import {
 	normalizeBaseUrl,
 } from '../dist/nodes/FiveSocket/requestBuilders.js';
 import { fiveSocketProperties } from '../dist/nodes/FiveSocket/descriptions.js';
+import { FiveSocket } from '../dist/nodes/FiveSocket/FiveSocket.node.js';
 
 test('normalizeBaseUrl strips trailing slashes', () => {
 	assert.equal(normalizeBaseUrl('https://api.fivesocket.com/'), 'https://api.fivesocket.com');
@@ -311,4 +312,77 @@ test('node properties satisfy n8n pagination, collection, and conditional-requir
 
 	const timeInForceFields = fiveSocketProperties.filter((p) => p.name === 'timeInForce');
 	assert.equal(timeInForceFields.length, 2);
+});
+
+function createExecuteContext({ items, paramsByItem, continueOnFail, handler }) {
+	return {
+		getInputData: () => items,
+		getNode: () => ({ id: 'node-1', name: 'FiveSocket', type: 'n8n-nodes-fivesocket.fiveSocket', typeVersion: 1, position: [0, 0], parameters: {} }),
+		getCredentials: async () => ({ baseUrl: 'https://api.fivesocket.com' }),
+		getNodeParameter: (name, itemIndex, fallback) => {
+			const params = paramsByItem[itemIndex] ?? {};
+			return name in params ? params[name] : fallback;
+		},
+		continueOnFail: () => continueOnFail,
+		helpers: {
+			httpRequestWithAuthentication: async (_credName, options) => handler(options),
+			returnJsonArray: (data) => (Array.isArray(data) ? data : [data]).map((json) => ({ json })),
+			constructExecutionMetaData: (itemsList, meta) =>
+				itemsList.map((entry) => ({ ...entry, pairedItem: meta.itemData })),
+		},
+	};
+}
+
+test('execute continues batch and emits paired error item when continueOnFail is true', async () => {
+	const node = new FiveSocket();
+	const calls = [];
+	const ctx = createExecuteContext({
+		items: [{ json: { id: 1 } }, { json: { id: 2 } }],
+		paramsByItem: [
+			{ resource: 'account', operation: 'getBalance', accountId: 'acc_bad' },
+			{ resource: 'account', operation: 'getBalance', accountId: 'acc_ok' },
+		],
+		continueOnFail: true,
+		handler: async (options) => {
+			calls.push(options.url);
+			if (options.url.includes('acc_bad')) {
+				const err = new Error('Account not found');
+				err.response = {
+					body: { error: { code: 'account_not_found', message: 'No such account', requestId: 'req-1' } },
+				};
+				throw err;
+			}
+			return { balance: 1000, currency: 'USD' };
+		},
+	});
+
+	const [output] = await node.execute.call(ctx);
+	assert.equal(calls.length, 2);
+	assert.equal(output.length, 2);
+	assert.deepEqual(output[0].pairedItem, { item: 0 });
+	assert.match(output[0].json.error, /account_not_found/);
+	assert.deepEqual(output[1], {
+		json: { balance: 1000, currency: 'USD' },
+		pairedItem: { item: 1 },
+	});
+});
+
+test('execute throws and aborts batch when continueOnFail is false', async () => {
+	const node = new FiveSocket();
+	const calls = [];
+	const ctx = createExecuteContext({
+		items: [{ json: { id: 1 } }, { json: { id: 2 } }],
+		paramsByItem: [
+			{ resource: 'account', operation: 'getBalance', accountId: 'acc_bad' },
+			{ resource: 'account', operation: 'getBalance', accountId: 'acc_ok' },
+		],
+		continueOnFail: false,
+		handler: async (options) => {
+			calls.push(options.url);
+			throw new Error('boom');
+		},
+	});
+
+	await assert.rejects(() => node.execute.call(ctx), /boom/);
+	assert.equal(calls.length, 1);
 });
